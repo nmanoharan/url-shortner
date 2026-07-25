@@ -1,98 +1,101 @@
-# vinext-starter
+# Agentic URL Shortener
 
-A clean full-stack starter running on
-[vinext](https://github.com/cloudflare/vinext), with optional Cloudflare D1 and
-Drizzle support.
+Python backend with a simple HTML frontend.
 
-## Prerequisites
+## Requirements
 
-- Node.js `>=22.13.0`
+- Python 3.9 or newer
+- No package install required
 
-## Quick Start
+## Run Locally
+
+macOS or Linux:
 
 ```bash
-npm install
-npm run dev
-npm run build
+python3 backend/server.py
 ```
 
-This starter does not use `wrangler.jsonc`.
+Windows PowerShell:
 
-## Included Shape
-
-- edit site code under `app/`
-- `.openai/hosting.json` declares optional Sites D1 and R2 bindings
-- `vite.config.ts` simulates declared bindings for local development
-- `db/schema.ts` starts intentionally empty
-- `examples/d1/` contains an optional D1 example surface
-- `drizzle.config.ts` supports local migration generation when needed
-
-## Workspace Auth Headers
-
-OpenAI workspace sites can read the current user's email from
-`oai-authenticated-user-email`.
-
-SIWC-authenticated workspace sites may also receive
-`oai-authenticated-user-full-name` when the user's SIWC profile has a non-empty
-`name` claim. The full-name value is percent-encoded UTF-8 and is accompanied by
-`oai-authenticated-user-full-name-encoding: percent-encoded-utf-8`.
-
-Treat the full name as optional and fall back to email when it is absent:
-
-```tsx
-import { headers } from "next/headers";
-
-export default async function Home() {
-  const requestHeaders = await headers();
-  const email = requestHeaders.get("oai-authenticated-user-email");
-  const encodedFullName = requestHeaders.get("oai-authenticated-user-full-name");
-  const fullName =
-    encodedFullName &&
-    requestHeaders.get("oai-authenticated-user-full-name-encoding") ===
-      "percent-encoded-utf-8"
-      ? decodeURIComponent(encodedFullName)
-      : null;
-
-  const displayName = fullName ?? email;
-  // ...
-}
+```powershell
+py -3 .\backend\server.py
 ```
 
-## Optional Dispatch-Owned ChatGPT Sign-In
+If the Python launcher is not installed on Windows, use:
 
-Import the ready-to-use helpers from `app/chatgpt-auth.ts` when the site needs
-optional or required ChatGPT sign-in:
+```powershell
+python .\backend\server.py
+```
 
-- Use `getChatGPTUser()` for optional signed-in UI.
-- Use `requireChatGPTUser(returnTo)` for server-rendered pages that should send
-  anonymous visitors through Sign in with ChatGPT.
-- Use `chatGPTSignInPath(returnTo)` and `chatGPTSignOutPath(returnTo)` for
-  browser links or actions.
-- Pass a same-origin relative `returnTo` path for the destination after sign-in
-  or sign-out. The helper validates and safely encodes it.
-- Mark protected pages with `export const dynamic = "force-dynamic"` because
-  they depend on per-request identity headers.
+Open:
 
-Dispatch owns `/signin-with-chatgpt`, `/signout-with-chatgpt`, `/callback`, the
-OAuth cookies, and identity header injection. Do not implement app routes for
-those reserved paths. Routes that do not import and call the helper remain
-anonymous-compatible.
+```text
+http://127.0.0.1:8000
+```
 
-SIWC establishes identity only; it does not prove workspace membership. Use the
-Sites hosting platform's access policy controls for workspace-wide restrictions,
-or enforce explicit server-side membership or allowlist checks.
+The backend uses only Python standard library modules and persists URL history
+to SQLite.
 
-Use SIWC for account pages, user-specific dashboards, saved records, and write
-actions tied to the current ChatGPT user. Leave public content anonymous.
+## Architecture
 
-## Useful Commands
+```text
+public/index.html       Plain HTML UI
+public/styles.css       Plain CSS
+public/app.js           Browser fetch calls + rendering
 
-- `npm run dev`: start local development
-- `npm run build`: verify the vinext build output
-- `npm test`: build the starter and verify its rendered loading skeleton
-- `npm run db:generate`: generate Drizzle migrations after schema changes
+backend/server.py       Python HTTP server and API routes
+backend/agent.py        Agent intent parsing + ReAct trace orchestration
+backend/mcp_tools.py    MCP-style URL tools backed by SQLite
+backend/models.py       Shared response and trace models
+```
 
-## Learn More
+Each URL history row stores its creation trace in SQLite as `creation_log`, so
+the UI can show the audit trail later even after another prompt has run. Redirect
+clicks are stored separately as click-event rows with `clicked_at`, source,
+client IP, user agent, referrer, and accepted language.
 
-- [vinext Documentation](https://github.com/cloudflare/vinext)
-- [Drizzle D1 Guide](https://orm.drizzle.team/docs/get-started/d1-new)
+## API
+
+- `POST /api/agent` with `{ "prompt": "Shorten https://openai.com as openai" }`
+  returns `output`, `trace`, `history`, and optional `copy_url` for newly
+  created or reused short URLs.
+- `GET /api/history` returns URL rows with creation logs and recent click
+  history.
+- `POST /api/history/clear`
+- `GET /r/<code>` redirects and records a click
+
+## Publish to GitHub
+
+Authenticate GitHub CLI:
+
+```bash
+gh auth login -h github.com
+```
+
+Create a branch and commit the Python/HTML app:
+
+```bash
+git switch -c agent/python-url-shortener
+git add -A
+git commit -m "Build Python agentic URL shortener"
+```
+
+Add your GitHub repository as a remote and push:
+
+```bash
+git remote add github https://github.com/<owner>/<repo>.git
+git push -u github agent/python-url-shortener
+```
+
+Open a draft pull request:
+
+```bash
+gh pr create --repo <owner>/<repo> --base main --head agent/python-url-shortener --draft --title "Build Python agentic URL shortener"
+```
+
+## Valid Prompts
+
+- `Shorten https://openai.com as openai`
+- `Check analytics for openai`
+- `Where does openai go?`
+- `Simulate 3 clicks for openai`

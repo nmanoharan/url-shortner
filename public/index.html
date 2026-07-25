@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agentic URL Shortener</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="prompt-card">
+        <div class="title-row">
+          <div>
+            <p class="eyebrow">Python Backend</p>
+            <h1>Agentic URL Shortener with MCP Tool</h1>
+          </div>
+          <div class="stats">
+            <span id="url-count">0 URLs</span>
+            <span id="click-count">0 clicks</span>
+            <button id="show-architecture" type="button" class="secondary architecture-button">Architecture</button>
+          </div>
+        </div>
+
+        <form id="prompt-form" class="prompt-form">
+          <label for="prompt">Prompt</label>
+          <textarea id="prompt" rows="4" placeholder="Shorten https://openai.com as openai"></textarea>
+          <button type="submit">Run prompt</button>
+        </form>
+
+        <div class="examples" aria-label="Valid examples">
+          <p>Valid examples</p>
+          <button type="button">Shorten https://openai.com as openai</button>
+          <button type="button">Shorten https://docs.langchain.com/oss/python/langchain/mcp as agent-docs</button>
+          <button type="button">Check analytics for openai</button>
+          <button type="button">Where does openai go?</button>
+          <button type="button">Simulate 3 clicks for openai</button>
+        </div>
+      </section>
+
+      <section class="output-card" aria-live="polite">
+        <div class="section-title">
+          <h2>Output</h2>
+          <div class="output-actions">
+            <span id="latest-label">No URLs yet</span>
+            <button id="copy-output-url" type="button" disabled>Copy URL</button>
+          </div>
+        </div>
+        <pre id="output">Run a valid prompt below to create or inspect a short URL.</pre>
+      </section>
+
+      <section class="bottom-panel">
+        <div class="log-header">
+          <div>
+            <h2>Current execution</h2>
+            <p>Traceability log is scoped to the latest prompt only.</p>
+          </div>
+          <button id="toggle-log" type="button">Show log</button>
+        </div>
+
+        <div id="trace-list" class="trace-list hidden"></div>
+
+        <div class="history-header">
+          <div>
+            <h2>URL creation history</h2>
+            <p>Summary of all URLs stored in SQLite.</p>
+          </div>
+          <div class="history-controls">
+            <button id="refresh-stats" type="button" class="secondary">Refresh stats</button>
+            <button id="clear-history" type="button" class="secondary">Clear history</button>
+          </div>
+        </div>
+
+        <div id="history-list" class="history-list"></div>
+      </section>
+    </main>
+
+    <dialog id="architecture-dialog" class="architecture-dialog">
+      <div class="dialog-card">
+        <div class="dialog-title">
+          <div>
+            <p class="eyebrow">System Architecture</p>
+            <h2>Agentic URL Shortener</h2>
+          </div>
+          <button id="close-architecture" type="button" class="secondary">Close</button>
+        </div>
+
+        <div class="architecture-flow" aria-label="System components">
+          <article>
+            <strong>Browser UI</strong>
+            <span>public/index.html, public/app.js, public/styles.css</span>
+            <p>Collects prompts, renders output, copies the created short URL, and displays current plus stored logs.</p>
+          </article>
+          <article>
+            <strong>Python HTTP Server</strong>
+            <span>backend/server.py</span>
+            <p>Serves static files and exposes /api/agent, /api/history, /api/history/clear, and /r/&lt;code&gt;.</p>
+          </article>
+          <article>
+            <strong>Agent Layer</strong>
+            <span>backend/agent.py</span>
+            <p>Parses prompt intent, chooses the URL tool, builds the ReAct trace, and returns output plus copy_url.</p>
+          </article>
+          <article>
+            <strong>MCP-Style Tools</strong>
+            <span>backend/mcp_tools.py</span>
+            <p>Owns URL shortening, lookup, analytics, redirect simulation, history, creation logs, and click-event persistence.</p>
+          </article>
+          <article>
+            <strong>SQLite Storage</strong>
+            <span>backend/url_shortener.db</span>
+            <p>Stores URL mappings, source prompts, click counts, creation logs, and per-click timestamp plus client info rows.</p>
+          </article>
+        </div>
+
+        <pre class="architecture-map">Prompt flow:
+Browser -> POST /api/agent -> Agent -> MCP tool -> SQLite
+SQLite -> AgentResponse(output, trace, history, copy_url) -> Browser
+
+Redirect flow:
+Browser -> GET /r/&lt;code&gt; -> Python server -> MCP click-event insert -> Destination URL</pre>
+      </div>
+    </dialog>
+
+    <dialog id="history-dialog" class="history-dialog">
+      <div class="dialog-card">
+        <div class="dialog-title">
+          <div>
+            <p class="eyebrow">Click History</p>
+            <h2 id="history-dialog-title">Click history</h2>
+          </div>
+          <button id="close-history-dialog" type="button" class="secondary">Close</button>
+        </div>
+
+        <p id="history-dialog-meta" class="dialog-summary"></p>
+        <div id="history-dialog-clicks" class="click-log"></div>
+      </div>
+    </dialog>
+
+    <dialog id="system-log-dialog" class="system-log-dialog">
+      <div class="dialog-card">
+        <div class="dialog-title">
+          <div>
+            <p class="eyebrow">System Log</p>
+            <h2 id="system-log-title">System log</h2>
+          </div>
+          <button id="close-system-log-dialog" type="button" class="secondary">Close</button>
+        </div>
+
+        <p id="system-log-meta" class="dialog-summary"></p>
+        <p id="system-log-prompt" class="dialog-summary"></p>
+        <div id="system-log-trace" class="history-log"></div>
+      </div>
+    </dialog>
+
+    <script src="/app.js"></script>
+  </body>
+</html>
