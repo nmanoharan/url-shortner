@@ -1,5 +1,6 @@
 import re
 from datetime import datetime
+from time import perf_counter
 from typing import Any, Literal, Optional
 
 from models import AgentResponse, TraceStep
@@ -7,6 +8,7 @@ from mcp_tools import (
     get_url_analytics,
     list_urls,
     lookup_url,
+    record_agent_metric,
     set_url_creation_log,
     shorten_url,
     simulate_redirect,
@@ -79,6 +81,7 @@ def format_created_at(value: str) -> str:
 
 
 def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
+    started_at = perf_counter()
     request = prompt.strip()
     history = list_urls()
     lower = request.lower()
@@ -94,19 +97,30 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
         tool_name: Optional[str] = None,
         risk: str = "low",
         approval_required: bool = False,
+        success: bool = True,
     ) -> AgentResponse:
+        latency_ms = round((perf_counter() - started_at) * 1000, 2)
+        orchestration = build_prompt_orchestration(
+            request,
+            intent,
+            tool_name,
+            risk,
+            approval_required,
+            success=success,
+            end_to_end_latency_ms=latency_ms,
+        )
+        record_agent_metric(
+            orchestration,
+            prompt_text=request or "(empty prompt)",
+            output_text=output,
+            trace_log=[step.to_dict() for step in trace_steps],
+        )
         return AgentResponse(
             output=output,
             trace=trace_steps,
             history=history if history_payload is None else history_payload,
             copy_url=copy_url,
-            orchestration=build_prompt_orchestration(
-                request,
-                intent,
-                tool_name,
-                risk,
-                approval_required,
-            ),
+            orchestration=orchestration,
         )
 
     if not request:
@@ -117,6 +131,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 trace("Observe", "No tool call", "The agent stopped before running a URL tool."),
             ],
             intent="empty_prompt",
+            success=False,
         )
 
     if "clear" in lower and "history" in lower:
@@ -130,6 +145,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
             tool_name="clear_history",
             risk="high",
             approval_required=True,
+            success=False,
         )
 
     if url or re.search(r"\b(shorten|create|make|generate)\b", lower):
@@ -143,6 +159,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 intent="create_url",
                 tool_name="shorten_url",
                 risk="low",
+                success=False,
             )
 
         alias = extract_alias(request)
@@ -189,6 +206,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 intent="simulate_clicks",
                 tool_name="simulate_redirect",
                 risk="low",
+                success=False,
             )
 
         record = simulate_redirect(code, count)
@@ -203,6 +221,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 intent="simulate_clicks",
                 tool_name="simulate_redirect",
                 risk="low",
+                success=False,
             )
 
         return response(
@@ -230,6 +249,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 intent="analytics",
                 tool_name="get_url_analytics",
                 risk="low",
+                success=False,
             )
 
         record = get_url_analytics(code)
@@ -244,6 +264,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 intent="analytics",
                 tool_name="get_url_analytics",
                 risk="low",
+                success=False,
             )
 
         return response(
@@ -275,6 +296,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 intent="lookup",
                 tool_name="lookup_url",
                 risk="low",
+                success=False,
             )
 
         record = lookup_url(code)
@@ -289,6 +311,7 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 intent="lookup",
                 tool_name="lookup_url",
                 risk="low",
+                success=False,
             )
 
         return response(
@@ -314,4 +337,5 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
         ],
         intent="unsupported",
         risk="low",
+        success=False,
     )

@@ -64,7 +64,7 @@ The agent identifies impacted modules and data flows first, patches only the rel
 - Regression test confirms plural `clicks` updates click count and click rows.
 - Tests use an isolated temporary SQLite database and cover lookup, redirect client info, safe-stop behavior, orchestration overview, and docs behavior.
 - JavaScript syntax, Python compile, unittest, and `git diff --check` run before resubmission.
-- Git diff is reviewed before commit, push, and a new `assignment-submission-v2` tag.
+- Git diff is reviewed before commit, push, and a new submission release tag.
 
 ## Scenario 3: Ambiguous Requirement Normalization
 

@@ -42,6 +42,7 @@ Response:
       "click_history": []
     }
   ],
+  "unsuccessful_history": [],
   "copy_url": "http://127.0.0.1:8000/r/openai",
   "orchestration": {
     "run_id": "orch-example",
@@ -56,7 +57,8 @@ Response:
 
 ## GET /api/history
 
-Returns all URL creation records with creation logs and recent click events.
+Returns all URL creation records with creation logs, recent click events, and
+grouped unsuccessful prompt history.
 
 Response:
 
@@ -90,7 +92,190 @@ Response:
         }
       ]
     }
+  ],
+  "unsuccessful_history": [
+    {
+      "group_key": "fail-example",
+      "prompt": "Shorten banana as lunch",
+      "intent": "create_url",
+      "selected_tool": "shorten_url",
+      "risk": "low",
+      "attempts": 2,
+      "first_seen": "2026-07-24T20:02:00+00:00",
+      "last_seen": "2026-07-24T20:03:00+00:00",
+      "latest_output": "I found a create intent, but no valid destination URL.",
+      "events": [
+        {
+          "run_id": "orch-failed",
+          "created_at": "2026-07-24T20:03:00+00:00",
+          "prompt": "Shorten banana as lunch",
+          "output": "I found a create intent, but no valid destination URL.",
+          "intent": "create_url",
+          "success": false,
+          "trace": []
+        }
+      ]
+    }
   ]
+}
+```
+
+## GET /api/metrics
+
+Returns persisted reliability metric aggregates and recent agent-run rows from SQLite.
+
+Response:
+
+```json
+{
+  "metrics": {
+    "tracked": [
+      "success_rate",
+      "unsuccessful_run_count",
+      "retry_count",
+      "rollback_count",
+      "safe_stop_count",
+      "max_latency_ms",
+      "end_to_end_latency_ms"
+    ],
+    "summary": {
+      "total_runs": 2,
+      "successful_runs": 1,
+      "unsuccessful_runs": 1,
+      "success_rate": 50.0,
+      "retry_count": 0,
+      "rollback_count": 0,
+      "safe_stop_count": 1,
+      "avg_latency_ms": 2.4,
+      "max_latency_ms": 3.1
+    },
+    "recent_runs": [
+      {
+        "run_id": "orch-example",
+        "created_at": "2026-07-24T20:00:00+00:00",
+        "prompt": "Clear history",
+        "output": "Clear history is a high-impact action.",
+        "intent": "clear_history",
+        "selected_tool": "clear_history",
+        "risk": "high",
+        "success": false,
+        "approval_required": true,
+        "retry_count": 0,
+        "rollback_count": 0,
+        "safe_stop_count": 1,
+        "end_to_end_latency_ms": 3.1,
+        "trace": []
+      }
+    ]
+  }
+}
+```
+
+Prompts that cannot complete, such as `Shorten banana as lunch`, and prompts
+that safe-stop for approval, such as `Clear history`, are still audited in
+`agent_metrics` with `success: false` and contribute to `unsuccessful_runs`.
+
+## POST /api/metrics/clear
+
+Deletes all persisted Agent metrics rows. URL creation history and click rows
+are not deleted.
+
+Response:
+
+```json
+{
+  "metrics": {
+    "summary": {
+      "total_runs": 0,
+      "successful_runs": 0,
+      "unsuccessful_runs": 0
+    },
+    "recent_runs": []
+  },
+  "unsuccessful_history": []
+}
+```
+
+## POST /api/unsuccessful-history/clear
+
+Deletes only unsuccessful prompt audit rows from `agent_metrics`. Successful
+Agent metrics rows remain.
+
+Response:
+
+```json
+{
+  "metrics": {
+    "summary": {
+      "total_runs": 1,
+      "successful_runs": 1,
+      "unsuccessful_runs": 0
+    }
+  },
+  "unsuccessful_history": []
+}
+```
+
+## POST /api/validation/run
+
+Runs the local pre-checkin validation suite. When the suite passes, the endpoint
+also records assignment-demo evidence rows into SQLite `agent_metrics` so the
+Agent metrics section visibly reflects retry and rollback probe coverage.
+
+Checks:
+
+- Python compile
+- Python unittest suite
+- JavaScript syntax through `node --check`
+- Git whitespace check through `git diff --check`
+
+Response:
+
+```json
+{
+  "validation": {
+    "summary": {
+      "status": "passed",
+      "production_ready": true,
+      "passed_checks": 4,
+      "failed_checks": 0,
+      "skipped_checks": 0,
+      "total_checks": 4,
+      "passed_tests": 14,
+      "total_tests": 14
+    },
+    "metric_evidence": [
+      {
+        "intent": "validation_retry_probe",
+        "retry_count": 1,
+        "rollback_count": 0,
+        "status": "recorded"
+      },
+      {
+        "intent": "validation_rollback_probe",
+        "retry_count": 0,
+        "rollback_count": 1,
+        "status": "recorded"
+      }
+    ],
+    "checks": [
+      {
+        "id": "unit_tests",
+        "name": "Unit tests",
+        "status": "passed",
+        "duration_ms": 52.0,
+        "summary": "Completed successfully.",
+        "output": "Ran 14 tests in 0.052s\n\nOK"
+      }
+    ]
+  },
+  "metrics": {
+    "summary": {
+      "retry_count": 1,
+      "rollback_count": 1
+    }
+  },
+  "unsuccessful_history": []
 }
 ```
 

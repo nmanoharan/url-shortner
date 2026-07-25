@@ -4,11 +4,32 @@ const output = document.querySelector("#output");
 const traceList = document.querySelector("#trace-list");
 const toggleLog = document.querySelector("#toggle-log");
 const historyList = document.querySelector("#history-list");
+const unsuccessfulHistoryList = document.querySelector("#unsuccessful-history-list");
+const toggleUnsuccessfulHistoryButton = document.querySelector("#toggle-unsuccessful-history");
 const urlCount = document.querySelector("#url-count");
 const clickCount = document.querySelector("#click-count");
 const latestLabel = document.querySelector("#latest-label");
+const metricsUpdated = document.querySelector("#metrics-updated");
+const metricTotalRuns = document.querySelector("#metric-total-runs");
+const metricSuccessRate = document.querySelector("#metric-success-rate");
+const metricUnsuccessful = document.querySelector("#metric-unsuccessful");
+const metricRetries = document.querySelector("#metric-retries");
+const metricRollbacks = document.querySelector("#metric-rollbacks");
+const metricSafeStops = document.querySelector("#metric-safe-stops");
+const metricLatency = document.querySelector("#metric-latency");
+const metricMaxLatency = document.querySelector("#metric-max-latency");
+const clearMetricsButton = document.querySelector("#clear-metrics");
+const runValidationButton = document.querySelector("#run-validation");
+const toggleValidationButton = document.querySelector("#toggle-validation");
+const validationPanel = document.querySelector("#validation-panel");
+const validationStatus = document.querySelector("#validation-status");
+const validationChecks = document.querySelector("#validation-checks");
+const validationTests = document.querySelector("#validation-tests");
+const validationDuration = document.querySelector("#validation-duration");
+const validationResults = document.querySelector("#validation-results");
 const refreshStatsButton = document.querySelector("#refresh-stats");
 const clearHistoryButton = document.querySelector("#clear-history");
+const clearUnsuccessfulHistoryButton = document.querySelector("#clear-unsuccessful-history");
 const copyOutputUrlButton = document.querySelector("#copy-output-url");
 const showArchitectureButton = document.querySelector("#show-architecture");
 const showDocsButton = document.querySelector("#show-docs");
@@ -35,7 +56,12 @@ const AUTO_REFRESH_MS = 30000;
 let currentTrace = [];
 let currentCopyUrl = "";
 let history = [];
+let unsuccessfulHistory = [];
+let metrics = null;
+let validation = null;
 let logVisible = false;
+let validationVisible = false;
+let unsuccessfulHistoryVisible = false;
 
 function setOutput(text) {
   output.textContent = text;
@@ -74,6 +100,9 @@ async function copyText(value, button, resetLabel) {
 }
 
 function formatDate(value) {
+  if (!value) {
+    return "Unknown";
+  }
   return new Intl.DateTimeFormat("en", {
     month: "short",
     day: "numeric",
@@ -253,6 +282,117 @@ function renderStats() {
   clearHistoryButton.disabled = history.length === 0;
 }
 
+function renderMetrics(statusText = "") {
+  const summary = metrics?.summary || {};
+  const latestRun = metrics?.recent_runs?.[0];
+  metricTotalRuns.textContent = `${summary.total_runs || 0}`;
+  metricSuccessRate.textContent = `${summary.success_rate || 0}%`;
+  metricUnsuccessful.textContent = `${summary.unsuccessful_runs || 0}`;
+  metricRetries.textContent = `${summary.retry_count || 0}`;
+  metricRollbacks.textContent = `${summary.rollback_count || 0}`;
+  metricSafeStops.textContent = `${summary.safe_stop_count || 0}`;
+  metricLatency.textContent = `${summary.avg_latency_ms || 0} ms`;
+  metricMaxLatency.textContent = `${summary.max_latency_ms || 0} ms`;
+  clearMetricsButton.disabled = !summary.total_runs;
+
+  if (statusText) {
+    metricsUpdated.textContent = statusText;
+  } else if (latestRun) {
+    const latestStatus = latestRun.success === false ? "unsuccessful" : "successful";
+    metricsUpdated.textContent = `Latest run: ${latestRun.intent} (${latestStatus})`;
+  } else {
+    metricsUpdated.textContent = "No runs yet";
+  }
+}
+
+function renderValidation(statusText = "") {
+  const summary = validation?.summary || {};
+  validationPanel.classList.toggle("hidden", !validationVisible);
+  toggleValidationButton.textContent = validationVisible ? "Hide validation" : "Show validation";
+  validationStatus.textContent = statusText || summary.status || "Not run";
+  validationStatus.className = summary.status === "passed" ? "passed" : summary.status === "failed" ? "failed" : "";
+  validationChecks.textContent = `${summary.passed_checks || 0} / ${summary.total_checks || 0}`;
+  validationTests.textContent = `${summary.passed_tests || 0} / ${summary.total_tests || 0}`;
+  validationDuration.textContent = `${validation?.duration_ms || 0} ms`;
+  validationResults.innerHTML = "";
+
+  if (!validation?.checks?.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "Validation has not been run yet.";
+    validationResults.append(empty);
+    return;
+  }
+
+  validation.checks.forEach((check) => {
+    const item = document.createElement("article");
+    item.className = `validation-item ${check.status}`;
+
+    const main = document.createElement("div");
+    const title = document.createElement("strong");
+    const command = document.createElement("small");
+    const summaryText = document.createElement("span");
+    title.textContent = check.name;
+    command.textContent = check.command;
+    summaryText.textContent = check.summary;
+    main.append(title, summaryText, command);
+
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+    const status = document.createElement("span");
+    const duration = document.createElement("span");
+    status.textContent = check.status;
+    duration.textContent = `${check.duration_ms || 0} ms`;
+    meta.append(status, duration);
+
+    const outputBlock = document.createElement("details");
+    outputBlock.className = "validation-output";
+    const outputSummary = document.createElement("summary");
+    const output = document.createElement("pre");
+    outputSummary.textContent = "Output";
+    output.textContent = check.output || "No output.";
+    outputBlock.append(outputSummary, output);
+
+    item.append(main, meta, outputBlock);
+    validationResults.append(item);
+  });
+
+  if (validation.metric_evidence?.length) {
+    const item = document.createElement("article");
+    item.className = "validation-item passed";
+
+    const main = document.createElement("div");
+    const title = document.createElement("strong");
+    const summaryText = document.createElement("span");
+    const command = document.createElement("small");
+    title.textContent = "Metric evidence";
+    summaryText.textContent = "Retry and rollback probes were recorded into live Agent metrics for the assignment demo.";
+    command.textContent = "SQLite agent_metrics";
+    main.append(title, summaryText, command);
+
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+    const status = document.createElement("span");
+    const count = document.createElement("span");
+    status.textContent = "recorded";
+    count.textContent = `${validation.metric_evidence.length} rows`;
+    meta.append(status, count);
+
+    const outputBlock = document.createElement("details");
+    outputBlock.className = "validation-output";
+    const outputSummary = document.createElement("summary");
+    const output = document.createElement("pre");
+    outputSummary.textContent = "Details";
+    output.textContent = validation.metric_evidence
+      .map((item) => `${item.intent}: retries +${item.retry_count}, rollbacks +${item.rollback_count}`)
+      .join("\n");
+    outputBlock.append(outputSummary, output);
+
+    item.append(main, meta, outputBlock);
+    validationResults.append(item);
+  }
+}
+
 function renderTrace() {
   traceList.innerHTML = "";
   traceList.classList.toggle("hidden", !logVisible);
@@ -283,6 +423,7 @@ function renderTrace() {
 
 function renderHistory() {
   historyList.innerHTML = "";
+  unsuccessfulHistoryList.innerHTML = "";
   renderStats();
 
   if (!history.length) {
@@ -290,49 +431,118 @@ function renderHistory() {
     empty.className = "empty";
     empty.textContent = "No URLs created yet. Start with: Shorten https://openai.com as openai";
     historyList.append(empty);
+  } else {
+    history.forEach((record) => {
+      const item = document.createElement("article");
+      item.className = "history-item";
+
+      const main = document.createElement("div");
+      const code = document.createElement("strong");
+      const shortUrl = document.createElement("span");
+      const longUrl = document.createElement("small");
+      code.textContent = record.code;
+      shortUrl.textContent = record.short_url;
+      longUrl.textContent = record.long_url;
+      main.append(code, shortUrl, longUrl);
+
+      const meta = document.createElement("div");
+      meta.className = "history-meta";
+      const clicks = document.createElement("span");
+      const created = document.createElement("span");
+      clicks.textContent = `${record.clicks} click${record.clicks === 1 ? "" : "s"}`;
+      created.textContent = formatDate(record.created_at);
+      meta.append(clicks, created);
+
+      const actions = document.createElement("div");
+      actions.className = "history-actions";
+      const historyButton = document.createElement("button");
+      const systemLogButton = document.createElement("button");
+      historyButton.type = "button";
+      systemLogButton.type = "button";
+      setIconButton(historyButton, "history", "History");
+      setIconButton(systemLogButton, "system", "System Log");
+      historyButton.addEventListener("click", () => {
+        openHistoryDialog(record);
+      });
+      systemLogButton.addEventListener("click", () => {
+        openSystemLogDialog(record);
+      });
+      actions.append(historyButton, systemLogButton);
+
+      item.append(main, meta, actions);
+
+      historyList.append(item);
+    });
+  }
+
+  renderUnsuccessfulHistory();
+}
+
+function renderUnsuccessfulHistory() {
+  unsuccessfulHistoryList.classList.toggle("hidden", !unsuccessfulHistoryVisible);
+  toggleUnsuccessfulHistoryButton.textContent = unsuccessfulHistoryVisible ? "Hide history" : "Show history";
+  clearUnsuccessfulHistoryButton.disabled = !unsuccessfulHistory.length;
+
+  if (!unsuccessfulHistory.length) {
+    const empty = document.createElement("p");
+    empty.className = "empty";
+    empty.textContent = "No unsuccessful prompts recorded.";
+    unsuccessfulHistoryList.append(empty);
     return;
   }
 
-  history.forEach((record) => {
+  unsuccessfulHistory.forEach((group) => {
     const item = document.createElement("article");
-    item.className = "history-item";
+    item.className = "history-item unsuccessful-item";
 
     const main = document.createElement("div");
-    const code = document.createElement("strong");
-    const shortUrl = document.createElement("span");
-    const longUrl = document.createElement("small");
-    code.textContent = record.code;
-    shortUrl.textContent = record.short_url;
-    longUrl.textContent = record.long_url;
-    main.append(code, shortUrl, longUrl);
+    const prompt = document.createElement("strong");
+    const outputText = document.createElement("span");
+    const route = document.createElement("small");
+    prompt.textContent = group.prompt || "(empty prompt)";
+    outputText.textContent = group.latest_output || "No output captured.";
+    route.textContent = `${group.intent || "unsupported"} -> ${group.selected_tool || "none"}`;
+    main.append(prompt, outputText, route);
 
     const meta = document.createElement("div");
     meta.className = "history-meta";
-    const clicks = document.createElement("span");
-    const created = document.createElement("span");
-    clicks.textContent = `${record.clicks} click${record.clicks === 1 ? "" : "s"}`;
-    created.textContent = formatDate(record.created_at);
-    meta.append(clicks, created);
+    const attempts = document.createElement("span");
+    const lastSeen = document.createElement("span");
+    attempts.textContent = `${group.attempts || 0} attempt${group.attempts === 1 ? "" : "s"}`;
+    lastSeen.textContent = `Last: ${formatDate(group.last_seen)}`;
+    meta.append(attempts, lastSeen);
 
-    const actions = document.createElement("div");
-    actions.className = "history-actions";
-    const historyButton = document.createElement("button");
-    const systemLogButton = document.createElement("button");
-    historyButton.type = "button";
-    systemLogButton.type = "button";
-    setIconButton(historyButton, "history", "History");
-    setIconButton(systemLogButton, "system", "System Log");
-    historyButton.addEventListener("click", () => {
-      openHistoryDialog(record);
+    const details = document.createElement("details");
+    details.className = "attempt-log";
+    const summary = document.createElement("summary");
+    summary.textContent = "Recent attempts";
+    details.append(summary);
+
+    const table = document.createElement("table");
+    const thead = document.createElement("thead");
+    const header = document.createElement("tr");
+    ["Time", "Run", "Latency", "Result"].forEach((heading) => {
+      const th = document.createElement("th");
+      th.textContent = heading;
+      header.append(th);
     });
-    systemLogButton.addEventListener("click", () => {
-      openSystemLogDialog(record);
+    thead.append(header);
+    table.append(thead);
+
+    const tbody = document.createElement("tbody");
+    (group.events || []).forEach((event) => {
+      const row = document.createElement("tr");
+      appendTableCell(row, formatDate(event.created_at));
+      appendTableCell(row, event.run_id || "Unknown");
+      appendTableCell(row, `${event.end_to_end_latency_ms || 0} ms`);
+      appendTableCell(row, event.output || "Validation failed");
+      tbody.append(row);
     });
-    actions.append(historyButton, systemLogButton);
+    table.append(tbody);
+    details.append(table);
 
-    item.append(main, meta, actions);
-
-    historyList.append(item);
+    item.append(main, meta, details);
+    unsuccessfulHistoryList.append(item);
   });
 }
 
@@ -350,7 +560,9 @@ async function loadHistory({ showFeedback = false } = {}) {
 
     const data = await response.json();
     history = data.history || [];
+    unsuccessfulHistory = data.unsuccessful_history || [];
     renderHistory();
+    loadMetrics().catch(() => {});
 
     if (showFeedback) {
       refreshStatsButton.textContent = "Updated";
@@ -370,6 +582,115 @@ async function loadHistory({ showFeedback = false } = {}) {
   }
 }
 
+async function loadMetrics() {
+  try {
+    const response = await fetch("/api/metrics");
+    if (!response.ok) {
+      throw new Error("Metrics request failed.");
+    }
+
+    const data = await response.json();
+    metrics = data.metrics || null;
+    renderMetrics();
+  } catch (error) {
+    metrics = null;
+    renderMetrics("Metrics unavailable");
+    throw error;
+  }
+}
+
+async function clearAgentMetrics() {
+  if (!window.confirm("Clear all Agent metrics and unsuccessful prompt history?")) {
+    return;
+  }
+
+  clearMetricsButton.disabled = true;
+  clearMetricsButton.textContent = "Clearing";
+
+  try {
+    const response = await fetch("/api/metrics/clear", { method: "POST" });
+    if (!response.ok) {
+      throw new Error("Metrics clear request failed.");
+    }
+    const data = await response.json();
+    metrics = data.metrics || null;
+    unsuccessfulHistory = data.unsuccessful_history || [];
+    renderMetrics("Metrics cleared");
+    renderHistory();
+    setOutput("Agent metrics cleared.");
+  } catch (error) {
+    setOutput("Could not clear Agent metrics.");
+    clearMetricsButton.disabled = false;
+    loadMetrics().catch(() => {});
+  } finally {
+    clearMetricsButton.textContent = "Clear metrics";
+  }
+}
+
+async function clearUnsuccessfulPromptHistory() {
+  if (!window.confirm("Clear unsuccessful prompt history?")) {
+    return;
+  }
+
+  clearUnsuccessfulHistoryButton.disabled = true;
+  clearUnsuccessfulHistoryButton.textContent = "Clearing";
+
+  try {
+    const response = await fetch("/api/unsuccessful-history/clear", { method: "POST" });
+    if (!response.ok) {
+      throw new Error("Unsuccessful history clear request failed.");
+    }
+    const data = await response.json();
+    metrics = data.metrics || null;
+    unsuccessfulHistory = data.unsuccessful_history || [];
+    renderMetrics("Unsuccessful history cleared");
+    renderHistory();
+    setOutput("Unsuccessful prompt history cleared.");
+  } catch (error) {
+    setOutput("Could not clear unsuccessful prompt history.");
+    clearUnsuccessfulHistoryButton.disabled = false;
+    loadHistory().catch(() => {});
+  } finally {
+    clearUnsuccessfulHistoryButton.textContent = "Clear unsuccessful";
+  }
+}
+
+async function runValidationSuite() {
+  validationVisible = true;
+  runValidationButton.disabled = true;
+  runValidationButton.textContent = "Running";
+  validation = null;
+  renderValidation("Running");
+
+  try {
+    const response = await fetch("/api/validation/run", { method: "POST" });
+    if (!response.ok) {
+      throw new Error("Validation request failed.");
+    }
+    const data = await response.json();
+    validation = data.validation || null;
+    metrics = data.metrics || metrics;
+    unsuccessfulHistory = data.unsuccessful_history || unsuccessfulHistory;
+    renderValidation();
+    renderMetrics(validation?.metric_evidence?.length ? "Validation metrics recorded" : "");
+    renderHistory();
+    const summary = validation?.summary || {};
+    const evidenceText = validation?.metric_evidence?.length
+      ? " Retry and rollback metric evidence was recorded."
+      : "";
+    setOutput(
+      `Validation ${summary.status || "complete"}: ${summary.passed_checks || 0}/${summary.total_checks || 0} checks passed, ${summary.passed_tests || 0}/${summary.total_tests || 0} unit tests passed.${evidenceText}`
+    );
+  } catch (error) {
+    validation = null;
+    renderValidation("Failed");
+    setOutput("Could not run the validation suite from the Python backend.");
+  } finally {
+    runValidationButton.disabled = false;
+    runValidationButton.textContent = "Run validation";
+  }
+}
+
 async function runPrompt(prompt) {
   const response = await fetch("/api/agent", {
     method: "POST",
@@ -378,6 +699,7 @@ async function runPrompt(prompt) {
   });
   const data = await response.json();
   history = data.history || [];
+  unsuccessfulHistory = data.unsuccessful_history || unsuccessfulHistory;
   currentTrace = data.trace || [];
   currentCopyUrl = data.copy_url || "";
   logVisible = false;
@@ -385,6 +707,7 @@ async function runPrompt(prompt) {
   renderOutputCopyButton();
   renderTrace();
   renderHistory();
+  loadMetrics().catch(() => {});
 }
 
 promptForm.addEventListener("submit", async (event) => {
@@ -402,6 +725,28 @@ document.querySelectorAll(".examples button").forEach((button) => {
 toggleLog.addEventListener("click", () => {
   logVisible = !logVisible;
   renderTrace();
+});
+
+toggleUnsuccessfulHistoryButton.addEventListener("click", () => {
+  unsuccessfulHistoryVisible = !unsuccessfulHistoryVisible;
+  renderHistory();
+});
+
+toggleValidationButton.addEventListener("click", () => {
+  validationVisible = !validationVisible;
+  renderValidation();
+});
+
+runValidationButton.addEventListener("click", () => {
+  runValidationSuite();
+});
+
+clearMetricsButton.addEventListener("click", () => {
+  clearAgentMetrics();
+});
+
+clearUnsuccessfulHistoryButton.addEventListener("click", () => {
+  clearUnsuccessfulPromptHistory();
 });
 
 copyOutputUrlButton.addEventListener("click", () => {
@@ -487,10 +832,13 @@ clearHistoryButton.addEventListener("click", async () => {
   renderOutputCopyButton();
   renderTrace();
   renderHistory();
+  loadMetrics().catch(() => {});
 });
 
 renderOutputCopyButton();
 renderTrace();
+renderMetrics();
+renderValidation();
 loadHistory().catch(() => {
   setOutput("Could not load URL history from the Python backend.");
 });

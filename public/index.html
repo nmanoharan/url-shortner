@@ -72,6 +72,99 @@
         </div>
 
         <div id="history-list" class="history-list"></div>
+
+        <div class="history-header unsuccessful-history-header">
+          <div>
+            <h2>Unsuccessful prompt history</h2>
+            <p>Grouped invalid, incomplete, or safe-stopped prompts stored in SQLite.</p>
+          </div>
+          <div class="history-controls">
+            <button id="toggle-unsuccessful-history" type="button" class="secondary">Show history</button>
+            <button id="clear-unsuccessful-history" type="button" class="secondary" disabled>Clear unsuccessful</button>
+          </div>
+        </div>
+
+        <div id="unsuccessful-history-list" class="history-list unsuccessful-history-list hidden"></div>
+
+        <div class="metrics-header">
+          <div>
+            <h2>Agent metrics</h2>
+            <p>Persisted in SQLite for each prompt execution.</p>
+          </div>
+          <div class="history-controls">
+            <span id="metrics-updated">No runs yet</span>
+            <button id="clear-metrics" type="button" class="secondary" disabled>Clear metrics</button>
+          </div>
+        </div>
+
+        <div class="metric-grid" aria-label="Agent reliability metrics">
+          <div>
+            <span>Total runs</span>
+            <strong id="metric-total-runs">0</strong>
+          </div>
+          <div>
+            <span>Success rate</span>
+            <strong id="metric-success-rate">0%</strong>
+          </div>
+          <div>
+            <span>Unsuccessful</span>
+            <strong id="metric-unsuccessful">0</strong>
+          </div>
+          <div>
+            <span>Retries</span>
+            <strong id="metric-retries">0</strong>
+          </div>
+          <div>
+            <span>Rollbacks</span>
+            <strong id="metric-rollbacks">0</strong>
+          </div>
+          <div>
+            <span>Safe stops</span>
+            <strong id="metric-safe-stops">0</strong>
+          </div>
+          <div>
+            <span>Avg latency</span>
+            <strong id="metric-latency">0 ms</strong>
+          </div>
+          <div>
+            <span>Max latency</span>
+            <strong id="metric-max-latency">0 ms</strong>
+          </div>
+        </div>
+
+        <div class="validation-header">
+          <div>
+            <h2>Testing suite validation</h2>
+            <p>Run pre-checkin checks before promoting the code.</p>
+          </div>
+          <div class="history-controls">
+            <button id="run-validation" type="button" class="secondary">Run validation</button>
+            <button id="toggle-validation" type="button" class="secondary">Show validation</button>
+          </div>
+        </div>
+
+        <div id="validation-panel" class="validation-panel hidden">
+          <div class="validation-summary" aria-label="Validation summary">
+            <div>
+              <span>Status</span>
+              <strong id="validation-status">Not run</strong>
+            </div>
+            <div>
+              <span>Checks</span>
+              <strong id="validation-checks">0 / 0</strong>
+            </div>
+            <div>
+              <span>Unit tests</span>
+              <strong id="validation-tests">0 / 0</strong>
+            </div>
+            <div>
+              <span>Duration</span>
+              <strong id="validation-duration">0 ms</strong>
+            </div>
+          </div>
+
+          <div id="validation-results" class="validation-results"></div>
+        </div>
       </section>
     </main>
 
@@ -94,7 +187,7 @@
           <article>
             <strong>Python HTTP Server</strong>
             <span>backend/server.py</span>
-            <p>Serves static files and exposes /api/agent, /api/history, /api/history/clear, and /r/&lt;code&gt;.</p>
+            <p>Serves static files and exposes /api/agent, /api/history, /api/metrics, clear endpoints, validation, and /r/&lt;code&gt;.</p>
           </article>
           <article>
             <strong>Agent Layer</strong>
@@ -114,16 +207,20 @@
           <article>
             <strong>SQLite Storage</strong>
             <span>backend/url_shortener.db</span>
-            <p>Stores URL mappings, source prompts, click counts, creation logs, and per-click timestamp plus client info rows.</p>
+            <p>Stores URL mappings, source prompts, click counts, creation logs, per-click timestamp plus client info rows, agent-run metrics, and unsuccessful prompt audit rows.</p>
           </article>
         </div>
 
         <pre class="architecture-map">Prompt flow:
 Browser -> POST /api/agent -> Server -> Agent -> Orchestrator context + MCP tool -> SQLite
-SQLite -> AgentResponse(output, trace, history, copy_url, orchestration) -> Browser
+SQLite -> AgentResponse(output, trace, history, unsuccessful_history, copy_url, orchestration) -> Browser
 
 Redirect flow:
 Browser -> GET /r/&lt;code&gt; -> Python server -> MCP click-event insert -> Destination URL
+
+History and metrics flow:
+Browser -> GET /api/metrics -> SQLite agent_metrics aggregates + recent runs -> Browser
+Browser -> GET /api/history -> grouped unsuccessful prompt rows -> Browser
 
 Governance flow:
 Requirements -> Architecture -> Implementation -> Validation + Documentation -> Release readiness</pre>
@@ -173,9 +270,9 @@ Requirements -> Architecture -> Implementation -> Validation + Documentation -> 
             <h3>Testing</h3>
             <p>The test suite uses Python standard library `unittest` and an isolated temporary SQLite database.</p>
             <div class="doc-table">
-              <div><strong>Automated</strong><span>Create URL, lookup, plural click simulation, redirect client info, clear-history safe-stop, orchestration overview, and docs route coverage.</span></div>
-              <div><strong>Manual</strong><span>Run prompt examples, inspect History and System Log popups, verify Docs and Architecture dialogs, test redirect click recording.</span></div>
-              <div><strong>Validation</strong><span>Python compile check, `python3 -m unittest discover -s tests`, `node --check public/app.js`, and `git diff --check`.</span></div>
+              <div><strong>Automated</strong><span>Create URL, lookup, plural click simulation, redirect client info, grouped invalid prompt metrics, clear controls, retry and rollback accounting, clear-history safe-stop, orchestration overview, docs route coverage, and in-app validation runner.</span></div>
+              <div><strong>Manual</strong><span>Run prompt examples, inspect History and System Log popups, use Show history for unsuccessful prompts, review Agent metrics and Testing suite validation under URL history, verify Docs and Architecture dialogs, test redirect click recording.</span></div>
+              <div><strong>Validation</strong><span>Python compile check, `python3 -m unittest discover -s tests`, `node --check public/app.js`, `git diff --check`, and assignment-demo retry/rollback metric evidence rows.</span></div>
             </div>
             <pre class="doc-code">python3 -m unittest discover -s tests
 node --check public/app.js</pre>
@@ -184,8 +281,12 @@ node --check public/app.js</pre>
           <section id="api-doc" class="doc-panel hidden">
             <h3>API Docs</h3>
             <div class="doc-table">
-              <div><strong>POST /api/agent</strong><span>Runs a prompt and returns output, trace, history, copy_url, and orchestration metadata.</span></div>
-              <div><strong>GET /api/history</strong><span>Returns URL rows with source prompt, creation log, click count, and recent click events.</span></div>
+              <div><strong>POST /api/agent</strong><span>Runs a prompt and returns output, trace, history, unsuccessful_history, copy_url, and orchestration metadata.</span></div>
+              <div><strong>GET /api/history</strong><span>Returns URL rows with source prompt, creation log, click count, recent click events, and grouped unsuccessful prompt history.</span></div>
+              <div><strong>GET /api/metrics</strong><span>Returns persisted reliability metric aggregates, unsuccessful run counts, and recent agent-run rows from SQLite.</span></div>
+              <div><strong>POST /api/metrics/clear</strong><span>Deletes all persisted Agent metrics rows.</span></div>
+              <div><strong>POST /api/unsuccessful-history/clear</strong><span>Deletes only unsuccessful prompt audit rows.</span></div>
+              <div><strong>POST /api/validation/run</strong><span>Runs Python compile, unittest, JavaScript syntax, and git diff checks, records retry/rollback metric evidence, then returns pass/fail counts.</span></div>
               <div><strong>GET /api/orchestration</strong><span>Returns SDLC graph, gates, guardrails, reliability metrics, and scenario metadata.</span></div>
               <div><strong>POST /api/history/clear</strong><span>Deletes URL and click history after explicit UI confirmation.</span></div>
               <div><strong>GET /r/&lt;code&gt;</strong><span>Records a click event and redirects to the destination URL.</span></div>
@@ -195,10 +296,10 @@ node --check public/app.js</pre>
           <section id="summary-doc" class="doc-panel hidden">
             <h3>Final Summary</h3>
             <div class="doc-table">
-              <div><strong>Artifacts</strong><span>Working prototype, architecture and docs dialogs, orchestration endpoint, creation/click logs, tests, and repo documentation.</span></div>
+              <div><strong>Artifacts</strong><span>Working prototype, architecture and docs dialogs, orchestration endpoint, creation/click logs, grouped unsuccessful prompt history, SQLite-backed metrics, tests, and repo documentation.</span></div>
               <div><strong>Trade-offs</strong><span>Standard-library Python and plain HTML keep local setup simple; SQLite is appropriate for prototype persistence but not distributed production traffic.</span></div>
-              <div><strong>Risks</strong><span>No authentication, no domain reputation checks, no tenant isolation, and no durable operational metrics dashboard yet.</span></div>
-              <div><strong>Readiness</strong><span>Run validation, review diff, commit, push, then tag the resubmission as `assignment-submission-v2`.</span></div>
+              <div><strong>Risks</strong><span>No authentication, no domain reputation checks, no tenant isolation, and no external operational metrics dashboard yet.</span></div>
+              <div><strong>Readiness</strong><span>Run validation, review diff, commit, push, then tag the next resubmission version.</span></div>
             </div>
           </section>
         </div>

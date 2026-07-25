@@ -10,6 +10,9 @@ from typing import Any, Optional
 DB_PATH = Path(__file__).with_name("url_shortener.db")
 CLICK_HISTORY_LIMIT = 25
 CLIENT_VALUE_LIMIT = 240
+PROMPT_VALUE_LIMIT = 1000
+OUTPUT_VALUE_LIMIT = 1200
+TRACE_VALUE_LIMIT = 6000
 
 
 def init_db() -> None:
@@ -50,6 +53,37 @@ def init_db() -> None:
         )
         conn.execute(
             "CREATE INDEX IF NOT EXISTS idx_click_events_code_time ON click_events(short_code, clicked_at DESC)"
+        )
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS agent_metrics (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                run_id TEXT UNIQUE NOT NULL,
+                created_at TEXT NOT NULL,
+                intent TEXT NOT NULL,
+                selected_tool TEXT NOT NULL,
+                risk TEXT NOT NULL,
+                success INTEGER NOT NULL,
+                approval_required INTEGER NOT NULL,
+                retry_count INTEGER NOT NULL DEFAULT 0,
+                rollback_count INTEGER NOT NULL DEFAULT 0,
+                safe_stop_count INTEGER NOT NULL DEFAULT 0,
+                end_to_end_latency_ms REAL NOT NULL DEFAULT 0
+            )
+            """
+        )
+        metric_columns = {
+            row["name"]
+            for row in conn.execute("PRAGMA table_info(agent_metrics)").fetchall()
+        }
+        if "prompt_text" not in metric_columns:
+            conn.execute("ALTER TABLE agent_metrics ADD COLUMN prompt_text TEXT NOT NULL DEFAULT ''")
+        if "output_text" not in metric_columns:
+            conn.execute("ALTER TABLE agent_metrics ADD COLUMN output_text TEXT NOT NULL DEFAULT ''")
+        if "trace_log" not in metric_columns:
+            conn.execute("ALTER TABLE agent_metrics ADD COLUMN trace_log TEXT NOT NULL DEFAULT '[]'")
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_agent_metrics_created_at ON agent_metrics(created_at DESC)"
         )
 
 
@@ -120,6 +154,32 @@ def row_to_dict(row: sqlite3.Row, click_history: Optional[list[dict[str, Any]]] 
     }
 
 
+def metric_row_to_dict(row: sqlite3.Row) -> dict[str, Any]:
+    keys = set(row.keys())
+    try:
+        trace_log = json.loads(row["trace_log"] or "[]") if "trace_log" in keys else []
+    except json.JSONDecodeError:
+        trace_log = []
+
+    return {
+        "id": row["id"],
+        "run_id": row["run_id"],
+        "created_at": row["created_at"],
+        "prompt": row["prompt_text"] if "prompt_text" in keys else "",
+        "output": row["output_text"] if "output_text" in keys else "",
+        "trace": trace_log,
+        "intent": row["intent"],
+        "selected_tool": row["selected_tool"],
+        "risk": row["risk"],
+        "success": bool(row["success"]) and row["safe_stop_count"] == 0,
+        "approval_required": bool(row["approval_required"]),
+        "retry_count": row["retry_count"],
+        "rollback_count": row["rollback_count"],
+        "safe_stop_count": row["safe_stop_count"],
+        "end_to_end_latency_ms": row["end_to_end_latency_ms"],
+    }
+
+
 def list_urls() -> list[dict[str, Any]]:
     init_db()
     with connect() as conn:
@@ -131,6 +191,185 @@ def list_urls() -> list[dict[str, Any]]:
             for row in rows
         ]
     return records
+
+
+def record_agent_metric(
+    orchestration: dict[str, Any],
+    prompt_text: str = "",
+    output_text: str = "",
+    trace_log: Optional[list[dict[str, str]]] = None,
+) -> None:
+    """MCP-style audit tool: persist one reliability metrics row for an agent run."""
+    init_db()
+    metrics = orchestration.get("metrics", {}).get("this_run", {})
+    trace_json = json.dumps(trace_log or [], indent=2)[:TRACE_VALUE_LIMIT]
+    with connect() as conn:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO agent_metrics (
+                run_id, created_at, prompt_text, output_text, trace_log,
+                intent, selected_tool, risk, success, approval_required,
+                retry_count, rollback_count, safe_stop_count, end_to_end_latency_ms
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                orchestration.get("run_id", ""),
+                orchestration.get("created_at", datetime.now(timezone.utc).isoformat()),
+                clean_client_value(prompt_text, PROMPT_VALUE_LIMIT),
+                clean_client_value(output_text, OUTPUT_VALUE_LIMIT),
+                trace_json,
+                clean_client_value(orchestration.get("intent"), 80),
+                clean_client_value(orchestration.get("selected_tool"), 80),
+                clean_client_value(orchestration.get("risk"), 40),
+                1 if metrics.get("success", True) else 0,
+                1 if orchestration.get("approval_required") else 0,
+                int(metrics.get("retry_count", 0)),
+                int(metrics.get("rollback_count", 0)),
+                int(metrics.get("safe_stop_count", 0)),
+                float(metrics.get("end_to_end_latency_ms", 0)),
+            ),
+        )
+
+
+def list_agent_metrics(limit: int = 25) -> list[dict[str, Any]]:
+    init_db()
+    bounded_limit = max(1, min(limit, 100))
+    with connect() as conn:
+        rows = conn.execute(
+            """
+            SELECT id, run_id, created_at, prompt_text, output_text, trace_log,
+                   intent, selected_tool, risk, success, approval_required,
+                   retry_count, rollback_count, safe_stop_count, end_to_end_latency_ms
+            FROM agent_metrics
+            ORDER BY created_at DESC, id DESC
+            LIMIT ?
+            """,
+            (bounded_limit,),
+        ).fetchall()
+    return [metric_row_to_dict(row) for row in rows]
+
+
+def get_agent_metrics_summary() -> dict[str, Any]:
+    init_db()
+    with connect() as conn:
+        row = conn.execute(
+            """
+            SELECT
+                COUNT(*) AS total_runs,
+                COALESCE(SUM(CASE WHEN success = 1 AND safe_stop_count = 0 THEN 1 ELSE 0 END), 0) AS successful_runs,
+                COALESCE(SUM(retry_count), 0) AS retry_count,
+                COALESCE(SUM(rollback_count), 0) AS rollback_count,
+                COALESCE(SUM(safe_stop_count), 0) AS safe_stop_count,
+                COALESCE(AVG(end_to_end_latency_ms), 0) AS avg_latency_ms,
+                COALESCE(MAX(end_to_end_latency_ms), 0) AS max_latency_ms
+            FROM agent_metrics
+            """
+        ).fetchone()
+        recent = conn.execute(
+            """
+            SELECT id, run_id, created_at, prompt_text, output_text, trace_log,
+                   intent, selected_tool, risk, success, approval_required,
+                   retry_count, rollback_count, safe_stop_count, end_to_end_latency_ms
+            FROM agent_metrics
+            ORDER BY created_at DESC, id DESC
+            LIMIT 10
+            """
+        ).fetchall()
+
+    total_runs = row["total_runs"]
+    successful_runs = row["successful_runs"]
+    unsuccessful_runs = total_runs - successful_runs
+    success_rate = (successful_runs / total_runs * 100) if total_runs else 0
+    return {
+        "tracked": [
+            "success_rate",
+            "unsuccessful_run_count",
+            "retry_count",
+            "rollback_count",
+            "safe_stop_count",
+            "max_latency_ms",
+            "end_to_end_latency_ms",
+        ],
+        "summary": {
+            "total_runs": total_runs,
+            "successful_runs": successful_runs,
+            "unsuccessful_runs": unsuccessful_runs,
+            "success_rate": round(success_rate, 1),
+            "retry_count": row["retry_count"],
+            "rollback_count": row["rollback_count"],
+            "safe_stop_count": row["safe_stop_count"],
+            "avg_latency_ms": round(row["avg_latency_ms"], 2),
+            "max_latency_ms": round(row["max_latency_ms"], 2),
+        },
+        "recent_runs": [metric_row_to_dict(metric_row) for metric_row in recent],
+    }
+
+
+def list_unsuccessful_prompt_groups(limit: int = 20, events_per_group: int = 5) -> list[dict[str, Any]]:
+    init_db()
+    bounded_limit = max(1, min(limit, 50))
+    bounded_events = max(1, min(events_per_group, 10))
+    with connect() as conn:
+        group_rows = conn.execute(
+            """
+            SELECT prompt_text, intent, selected_tool, risk,
+                   COUNT(*) AS attempts,
+                   MIN(created_at) AS first_seen,
+                   MAX(created_at) AS last_seen
+            FROM agent_metrics
+            WHERE success = 0 OR safe_stop_count > 0
+            GROUP BY prompt_text, intent, selected_tool, risk
+            ORDER BY last_seen DESC
+            LIMIT ?
+            """,
+            (bounded_limit,),
+        ).fetchall()
+
+        groups = []
+        for group_row in group_rows:
+            event_rows = conn.execute(
+                """
+                SELECT id, run_id, created_at, prompt_text, output_text, trace_log,
+                       intent, selected_tool, risk, success, approval_required,
+                       retry_count, rollback_count, safe_stop_count, end_to_end_latency_ms
+                FROM agent_metrics
+                WHERE (success = 0 OR safe_stop_count > 0)
+                  AND prompt_text = ?
+                  AND intent = ?
+                  AND selected_tool = ?
+                  AND risk = ?
+                ORDER BY created_at DESC, id DESC
+                LIMIT ?
+                """,
+                (
+                    group_row["prompt_text"],
+                    group_row["intent"],
+                    group_row["selected_tool"],
+                    group_row["risk"],
+                    bounded_events,
+                ),
+            ).fetchall()
+            events = [metric_row_to_dict(event_row) for event_row in event_rows]
+            prompt = group_row["prompt_text"] or "(prompt not captured for older run)"
+            group_key = hashlib.sha1(
+                f"{prompt}:{group_row['intent']}:{group_row['selected_tool']}:{group_row['risk']}".encode("utf-8")
+            ).hexdigest()[:12]
+            groups.append(
+                {
+                    "group_key": f"fail-{group_key}",
+                    "prompt": prompt,
+                    "intent": group_row["intent"],
+                    "selected_tool": group_row["selected_tool"],
+                    "risk": group_row["risk"],
+                    "attempts": group_row["attempts"],
+                    "first_seen": group_row["first_seen"],
+                    "last_seen": group_row["last_seen"],
+                    "latest_output": events[0]["output"] if events else "",
+                    "events": events,
+                }
+            )
+    return groups
 
 
 def sanitize_code(value: str) -> str:
@@ -280,6 +519,18 @@ def clear_history() -> None:
     with connect() as conn:
         conn.execute("DELETE FROM click_events")
         conn.execute("DELETE FROM urls")
+
+
+def clear_agent_metrics() -> None:
+    init_db()
+    with connect() as conn:
+        conn.execute("DELETE FROM agent_metrics")
+
+
+def clear_unsuccessful_prompt_history() -> None:
+    init_db()
+    with connect() as conn:
+        conn.execute("DELETE FROM agent_metrics WHERE success = 0 OR safe_stop_count > 0")
 
 
 init_db()

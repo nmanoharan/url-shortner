@@ -55,6 +55,12 @@ the UI can show the audit trail later even after another prompt has run. Redirec
 clicks are stored separately as click-event rows with `clicked_at`, source,
 client IP, user agent, referrer, and accepted language.
 
+Each prompt execution also writes a row to SQLite `agent_metrics`, which backs
+the in-app Agent metrics section and `/api/metrics`. Invalid prompts, including
+create requests without a valid URL address, and safe-stopped prompts, such as
+prompt-based clear-history requests, are audited as unsuccessful runs and
+grouped in the History view when they repeat.
+
 The orchestration layer exposes the assignment-oriented lifecycle model:
 
 ```text
@@ -76,15 +82,23 @@ high-impact action and requires explicit UI confirmation.
 ## API
 
 - `POST /api/agent` with `{ "prompt": "Shorten https://openai.com as openai" }`
-  returns `output`, `trace`, `history`, optional `copy_url`, and orchestration
-  metadata for the prompt run.
-- `GET /api/history` returns URL rows with creation logs and recent click
-  history.
+  returns `output`, `trace`, `history`, grouped `unsuccessful_history`,
+  optional `copy_url`, and orchestration metadata for the prompt run.
+- `GET /api/history` returns URL rows with creation logs, recent click history,
+  and grouped unsuccessful prompt history.
+- `GET /api/metrics` returns SQLite-backed reliability metric aggregates,
+  unsuccessful run counts, and recent agent-run rows.
+- `POST /api/metrics/clear` deletes all persisted Agent metrics rows.
+- `POST /api/unsuccessful-history/clear` deletes unsuccessful prompt audit rows
+  while preserving successful Agent metrics.
+- `POST /api/validation/run` runs the local pre-checkin validation suite,
+  records retry/rollback metric evidence for the assignment demo, and returns
+  pass/fail counts.
 - `GET /api/orchestration` returns the SDLC dependency graph, gates, guardrails,
   scenarios, and metrics.
 - `GET /api/docs` returns assignment document link metadata.
 - `GET /docs/<slug>` serves allowlisted Markdown documentation.
-- `POST /api/history/clear`
+- `POST /api/history/clear` deletes URL and click history.
 - `GET /r/<code>` redirects and records a click
 
 ## Test

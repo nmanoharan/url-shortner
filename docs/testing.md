@@ -54,6 +54,9 @@ The JavaScript syntax check requires Node.js. The app itself does not require No
 | Analytics | Test simulates plural `clicks` and verifies count plus click rows. |
 | Click history client info | Test records redirect with IP, user agent, referrer, and accepted language. |
 | Auditability | Test verifies creation log and orchestration payload are returned. |
+| Reliability metrics | Test verifies agent-run metrics, clear controls, retry, rollback, and grouped unsuccessful invalid prompts are persisted and summarized from SQLite. |
+| System failure handling | Tests simulate a transient SQLite lock for retry accounting and a failed SQLite transaction for rollback accounting. |
+| Pre-checkin validation | In-app validation runner executes compile, unittest, JavaScript syntax, and git whitespace checks, then records retry/rollback metric evidence for the assignment demo when the suite passes. |
 | Approval checkpoint | Test verifies prompt-based clear history safe-stops without deleting data. |
 | Documentation | README plus `docs/` cover architecture, scenarios, API, testing, and final summary. |
 
@@ -72,7 +75,14 @@ The JavaScript syntax check requires Node.js. The app itself does not require No
 6. Confirm the click count becomes 3.
 7. Click History for `openai` and confirm click rows are visible.
 8. Click System Log and confirm creation trace is visible.
-9. Click Architecture and confirm the orchestration layer is listed.
+9. Run `Shorten banana as lunch` twice and confirm Agent metrics increments Unsuccessful.
+10. Directly under URL creation history, click Show history under Unsuccessful prompt history and confirm the repeated prompt is grouped into one row with two attempts.
+11. Confirm Agent metrics shows total runs, success rate, safe stops, and latency.
+12. Use Clear unsuccessful and Clear metrics only when you want to reset those audit rows.
+13. Click Show validation to expand the collapsed Testing suite validation section.
+14. Click Run validation and confirm the checks pass.
+15. Confirm Agent metrics increments Retries and Rollbacks from the validation evidence rows.
+16. Click Architecture and confirm the orchestration layer is listed.
 
 ## Risks And Trade-offs
 
@@ -80,4 +90,4 @@ The JavaScript syntax check requires Node.js. The app itself does not require No
 - SQLite is good for local persistence but not sufficient for distributed production traffic.
 - The prototype records client headers for auditability; production would need retention, masking, and privacy review.
 - Short URLs can redirect to arbitrary destinations after scheme validation; production needs abuse prevention.
-- Reliability metrics are included as response metadata but not yet persisted into an operations dashboard.
+- Reliability metrics are persisted locally in SQLite and shown in the UI; production still needs external monitoring, alerting, and retention policy.

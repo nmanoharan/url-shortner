@@ -117,7 +117,7 @@ STAGES = (
         rollback="Create a new corrective commit instead of rewriting the submitted v1 tag.",
         safe_stop="Stop if Git status is dirty in an unexpected way or tests are failing.",
         guardrails=("clean git status review", "tagged release marker", "no force push by default"),
-        metrics=("release_readiness_pass_rate", "mttr_minutes", "rollback_frequency"),
+        metrics=("release_readiness_pass_rate", "max_latency_ms", "rollback_frequency"),
     ),
 )
 
@@ -152,7 +152,7 @@ SCENARIOS: dict[str, dict[str, Any]] = {
         "validation": (
             "Run regression tests for plural clicks, lookup, redirect client info, clear-history safe-stop, and docs behavior.",
             "Run Python compile checks, JavaScript syntax checks, and git diff checks.",
-            "Review changed files before commit, push, and v2 tag.",
+            "Review changed files before commit, push, and submission release tag.",
         ),
     },
     "ambiguous": {
@@ -189,10 +189,11 @@ POLICY_GUARDRAILS = (
 
 RELIABILITY_METRICS = (
     "success_rate",
+    "unsuccessful_run_count",
     "retry_count",
     "rollback_count",
     "safe_stop_count",
-    "mttr_minutes",
+    "max_latency_ms",
     "end_to_end_latency_ms",
 )
 
@@ -241,6 +242,10 @@ def build_prompt_orchestration(
     tool_name: Optional[str],
     risk: str,
     approval_required: bool = False,
+    success: bool = True,
+    retry_count: int = 0,
+    rollback_count: int = 0,
+    end_to_end_latency_ms: float = 0,
 ) -> dict[str, Any]:
     timestamp = datetime.now(timezone.utc).isoformat()
     run_id = hashlib.sha1(f"{timestamp}:{prompt}:{intent}".encode("utf-8")).hexdigest()[:12]
@@ -292,9 +297,12 @@ def build_prompt_orchestration(
         "metrics": {
             "tracked": list(RELIABILITY_METRICS),
             "this_run": {
-                "retry_count": 0,
-                "rollback_count": 0,
+                "success": success,
+                "retry_count": retry_count,
+                "rollback_count": rollback_count,
                 "safe_stop_count": 1 if blocked_by_approval else 0,
+                "max_latency_ms": end_to_end_latency_ms,
+                "end_to_end_latency_ms": end_to_end_latency_ms,
             },
         },
     }

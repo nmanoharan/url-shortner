@@ -8,13 +8,13 @@ Agentic URL Shortener is a runnable prototype that turns a natural-language prom
 
 | Component | File | Responsibility |
 | --- | --- | --- |
-| Browser UI | `public/index.html`, `public/app.js`, `public/styles.css` | Collect prompts, show output, display current trace, URL history, click history, system logs, and architecture. |
+| Browser UI | `public/index.html`, `public/app.js`, `public/styles.css` | Collect prompts, show output, display current trace, URL history, unsuccessful prompt history, click history, system logs, and architecture. |
 | Python HTTP server | `backend/server.py` | Serve static files and expose JSON API routes. |
 | Agent layer | `backend/agent.py` | Parse prompt intent, resolve ambiguity, choose an MCP-style tool, produce ReAct trace, and apply autonomy boundaries. |
 | Orchestration layer | `backend/orchestrator.py` | Define the SDLC dependency graph, gates, checkpoints, guardrails, scenarios, and reliability metrics. |
 | MCP-style tool layer | `backend/mcp_tools.py` | Own URL creation, lookup, analytics, redirect recording, history, creation logs, and SQLite persistence. |
 | Data model | `backend/models.py` | Define response and trace DTOs. |
-| SQLite database | `backend/url_shortener.db` | Local runtime store for URL mappings, source prompts, creation logs, click counts, and per-click client info. |
+| SQLite database | `backend/url_shortener.db` | Local runtime store for URL mappings, source prompts, creation logs, click counts, per-click client info, agent-run metrics, and unsuccessful prompt audit rows. |
 
 ## Control Flow
 
@@ -27,7 +27,10 @@ Redirect flow:
 Browser -> GET /r/<code> -> Python server -> record_redirect MCP tool -> SQLite click event -> Destination URL
 
 History flow:
-Browser -> GET /api/history -> SQLite URL rows + recent click rows -> Browser
+Browser -> GET /api/history -> SQLite URL rows + recent click rows + grouped unsuccessful prompt rows -> Browser
+
+Metrics flow:
+Browser -> GET /api/metrics -> SQLite agent_metrics aggregates + recent runs -> Browser
 
 Orchestration overview:
 Browser/API client -> GET /api/orchestration -> SDLC graph, gates, scenarios, guardrails, metrics
@@ -80,16 +83,17 @@ Current approval checkpoint:
 
 ## Reliability Metrics
 
-The orchestration layer tracks the metric names expected for production governance:
+The orchestration layer tracks the metric names expected for production governance and `backend/mcp_tools.py` persists one row per prompt execution in SQLite table `agent_metrics`.
 
 - `success_rate`
+- `unsuccessful_run_count`
 - `retry_count`
 - `rollback_count`
 - `safe_stop_count`
-- `mttr_minutes`
+- `max_latency_ms`
 - `end_to_end_latency_ms`
 
-For this prototype, per-run `retry_count`, `rollback_count`, and `safe_stop_count` are included in the response orchestration payload. Aggregated metrics are documented as a next production increment.
+Each agent response still includes the per-run metrics payload for traceability. The UI also calls `GET /api/metrics` to show SQLite-backed aggregates: total runs, successful runs, unsuccessful runs, success rate, retry count, rollback count, safe-stop count, average latency, maximum latency, and recent run rows. Invalid prompts such as create requests without a valid destination URL and approval-gated safe stops such as prompt-based history clearing are stored as unsuccessful rows instead of disappearing from the audit trail. `GET /api/history` groups repeated unsuccessful or safe-stopped prompts by prompt, intent, tool, and risk so repeated blocked actions are counted like click events rather than duplicated as full history cards.
 
 ## Key Design Decisions
 
@@ -97,11 +101,11 @@ For this prototype, per-run `retry_count`, `rollback_count`, and `safe_stop_coun
 - Keep frontend as simple HTML/CSS/JS to match the requested implementation style.
 - Keep agent logic separate from MCP-style tools so prompt reasoning and stateful side effects are independently reviewable.
 - Use SQLite for deterministic local persistence and easy inspection.
-- Preserve auditability by storing creation logs per URL and click events separately.
+- Preserve auditability by storing creation logs per URL, click events separately, and agent-run metrics in a dedicated table.
 
 ## Known Limits
 
 - This is a local prototype, not a multi-user hosted service.
 - No authentication or tenant isolation is implemented.
 - Redirect destination safety uses URL scheme validation only; production would add domain reputation, allow/deny lists, and abuse controls.
-- Reliability metrics are emitted as run metadata, but not yet aggregated into a durable operational metrics table.
+- Metrics are stored locally in SQLite; production would still add an external metrics backend, alerting, and retention policy.
