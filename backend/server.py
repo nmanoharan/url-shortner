@@ -8,12 +8,43 @@ from urllib.parse import unquote, urlparse
 
 from agent import run_url_agent
 from mcp_tools import clear_history, list_urls, record_redirect
+from orchestrator import get_orchestration_overview
 
 
 ROOT_DIR = Path(__file__).resolve().parents[1]
 PUBLIC_DIR = ROOT_DIR / "public"
+DOCS_DIR = ROOT_DIR / "docs"
 HOST = "127.0.0.1"
 PORT = int(os.environ.get("PORT", "8000"))
+
+DOC_LINKS = [
+    {
+        "slug": "architecture.md",
+        "title": "Architecture",
+        "description": "Components, orchestration model, control flow, guardrails, metrics, and design decisions.",
+    },
+    {
+        "slug": "scenarios.md",
+        "title": "Use Cases",
+        "description": "Greenfield, brownfield, and ambiguous scenarios with decomposition and validation.",
+    },
+    {
+        "slug": "testing.md",
+        "title": "Testing",
+        "description": "Automated tests, syntax checks, manual smoke test, validation matrix, risks, and trade-offs.",
+    },
+    {
+        "slug": "api.md",
+        "title": "API Docs",
+        "description": "Request and response contract for agent, history, orchestration, clear, and redirect endpoints.",
+    },
+    {
+        "slug": "final-summary.md",
+        "title": "Final Summary",
+        "description": "Plan, rationale, artifacts, risks, validation, assumptions, limitations, and resubmission readiness.",
+    },
+]
+DOC_SLUGS = {doc["slug"] for doc in DOC_LINKS}
 
 
 class UrlShortenerHandler(BaseHTTPRequestHandler):
@@ -31,6 +62,18 @@ class UrlShortenerHandler(BaseHTTPRequestHandler):
             self.send_json({"history": list_urls()})
             return
 
+        if path == "/api/orchestration":
+            self.send_json(get_orchestration_overview())
+            return
+
+        if path == "/api/docs":
+            self.send_json({"docs": DOC_LINKS})
+            return
+
+        if path.startswith("/docs/"):
+            self.serve_doc(path.removeprefix("/docs/").strip("/"))
+            return
+
         if path.startswith("/r/"):
             code = path.removeprefix("/r/").strip("/")
             record = record_redirect(code, self.client_info())
@@ -43,6 +86,30 @@ class UrlShortenerHandler(BaseHTTPRequestHandler):
             return
 
         self.serve_static(PUBLIC_DIR / path.lstrip("/"))
+
+    def serve_doc(self, slug: str) -> None:
+        if slug not in DOC_SLUGS:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+
+        file_path = DOCS_DIR / slug
+        try:
+            resolved = file_path.resolve()
+            resolved.relative_to(DOCS_DIR.resolve())
+        except ValueError:
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+
+        if not resolved.exists() or not resolved.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+
+        body = resolved.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/markdown; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)

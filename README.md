@@ -45,6 +45,7 @@ public/app.js           Browser fetch calls + rendering
 
 backend/server.py       Python HTTP server and API routes
 backend/agent.py        Agent intent parsing + ReAct trace orchestration
+backend/orchestrator.py SDLC dependency graph, gates, scenarios, guardrails
 backend/mcp_tools.py    MCP-style URL tools backed by SQLite
 backend/models.py       Shared response and trace models
 ```
@@ -54,15 +55,51 @@ the UI can show the audit trail later even after another prompt has run. Redirec
 clicks are stored separately as click-event rows with `clicked_at`, source,
 client IP, user agent, referrer, and accepted language.
 
+The orchestration layer exposes the assignment-oriented lifecycle model:
+
+```text
+requirements -> architecture -> implementation -> validation + documentation -> release_readiness
+```
+
+Validation and documentation run as parallel post-implementation paths that
+synchronize at release readiness. Destructive history clearing is treated as a
+high-impact action and requires explicit UI confirmation.
+
+## Assignment Evidence
+
+- [Architecture overview](docs/architecture.md)
+- [Required scenarios](docs/scenarios.md)
+- [Testing and validation](docs/testing.md)
+- [API contract](docs/api.md)
+- [Final engineering summary](docs/final-summary.md)
+
 ## API
 
 - `POST /api/agent` with `{ "prompt": "Shorten https://openai.com as openai" }`
-  returns `output`, `trace`, `history`, and optional `copy_url` for newly
-  created or reused short URLs.
+  returns `output`, `trace`, `history`, optional `copy_url`, and orchestration
+  metadata for the prompt run.
 - `GET /api/history` returns URL rows with creation logs and recent click
   history.
+- `GET /api/orchestration` returns the SDLC dependency graph, gates, guardrails,
+  scenarios, and metrics.
+- `GET /api/docs` returns assignment document link metadata.
+- `GET /docs/<slug>` serves allowlisted Markdown documentation.
 - `POST /api/history/clear`
 - `GET /r/<code>` redirects and records a click
+
+## Test
+
+macOS or Linux:
+
+```bash
+python3 -m unittest discover -s tests
+```
+
+Windows PowerShell:
+
+```powershell
+py -3 -m unittest discover -s tests
+```
 
 ## Publish to GitHub
 

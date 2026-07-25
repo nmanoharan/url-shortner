@@ -11,8 +11,13 @@ const refreshStatsButton = document.querySelector("#refresh-stats");
 const clearHistoryButton = document.querySelector("#clear-history");
 const copyOutputUrlButton = document.querySelector("#copy-output-url");
 const showArchitectureButton = document.querySelector("#show-architecture");
+const showDocsButton = document.querySelector("#show-docs");
 const architectureDialog = document.querySelector("#architecture-dialog");
 const closeArchitectureButton = document.querySelector("#close-architecture");
+const docsDialog = document.querySelector("#docs-dialog");
+const closeDocsButton = document.querySelector("#close-docs");
+const docButtons = document.querySelectorAll("[data-doc-panel]");
+const docPanels = document.querySelectorAll(".doc-panel");
 const historyDialog = document.querySelector("#history-dialog");
 const closeHistoryDialogButton = document.querySelector("#close-history-dialog");
 const historyDialogTitle = document.querySelector("#history-dialog-title");
@@ -145,6 +150,18 @@ function closeDialog(dialog) {
   } else {
     dialog.removeAttribute("open");
   }
+}
+
+function showDocPanel(panelId) {
+  docPanels.forEach((panel) => {
+    panel.classList.toggle("hidden", panel.id !== panelId);
+  });
+
+  docButtons.forEach((button) => {
+    const selected = button.dataset.docPanel === panelId;
+    button.classList.toggle("active", selected);
+    button.setAttribute("aria-pressed", selected ? "true" : "false");
+  });
 }
 
 function appendLogArticle(container, step, title, detail) {
@@ -411,6 +428,27 @@ architectureDialog.addEventListener("click", (event) => {
   }
 });
 
+showDocsButton.addEventListener("click", () => {
+  showDocPanel("use-cases-doc");
+  openDialog(docsDialog);
+});
+
+closeDocsButton.addEventListener("click", () => {
+  closeDialog(docsDialog);
+});
+
+docsDialog.addEventListener("click", (event) => {
+  if (event.target === docsDialog) {
+    closeDialog(docsDialog);
+  }
+});
+
+docButtons.forEach((button) => {
+  button.addEventListener("click", () => {
+    showDocPanel(button.dataset.docPanel);
+  });
+});
+
 closeHistoryDialogButton.addEventListener("click", () => {
   closeDialog(historyDialog);
 });
@@ -432,6 +470,10 @@ systemLogDialog.addEventListener("click", (event) => {
 });
 
 clearHistoryButton.addEventListener("click", async () => {
+  if (!window.confirm("Clear all URL history and click logs?")) {
+    return;
+  }
+
   await fetch("/api/history/clear", { method: "POST" });
   history = [];
   currentTrace = [

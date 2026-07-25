@@ -18,6 +18,7 @@ class AgentResponse:
     trace: list[TraceStep]
     history: list[dict]
     copy_url: Optional[str] = None
+    orchestration: Optional[dict] = None
 
     def to_dict(self) -> dict:
         return {
@@ -25,4 +26,5 @@ class AgentResponse:
             "trace": [step.to_dict() for step in self.trace],
             "history": self.history,
             "copy_url": self.copy_url,
+            "orchestration": self.orchestration,
         }

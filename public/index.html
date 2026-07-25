@@ -18,6 +18,7 @@
             <span id="url-count">0 URLs</span>
             <span id="click-count">0 clicks</span>
             <button id="show-architecture" type="button" class="secondary architecture-button">Architecture</button>
+            <button id="show-docs" type="button" class="secondary docs-button">Docs</button>
           </div>
         </div>
 
@@ -101,6 +102,11 @@
             <p>Parses prompt intent, chooses the URL tool, builds the ReAct trace, and returns output plus copy_url.</p>
           </article>
           <article>
+            <strong>Orchestration Layer</strong>
+            <span>backend/orchestrator.py</span>
+            <p>Defines the SDLC dependency graph, entry and exit gates, approval checkpoints, retries, fallback, safe-stop controls, scenarios, and reliability metrics.</p>
+          </article>
+          <article>
             <strong>MCP-Style Tools</strong>
             <span>backend/mcp_tools.py</span>
             <p>Owns URL shortening, lookup, analytics, redirect simulation, history, creation logs, and click-event persistence.</p>
@@ -113,11 +119,89 @@
         </div>
 
         <pre class="architecture-map">Prompt flow:
-Browser -> POST /api/agent -> Agent -> MCP tool -> SQLite
-SQLite -> AgentResponse(output, trace, history, copy_url) -> Browser
+Browser -> POST /api/agent -> Server -> Agent -> Orchestrator context + MCP tool -> SQLite
+SQLite -> AgentResponse(output, trace, history, copy_url, orchestration) -> Browser
 
 Redirect flow:
-Browser -> GET /r/&lt;code&gt; -> Python server -> MCP click-event insert -> Destination URL</pre>
+Browser -> GET /r/&lt;code&gt; -> Python server -> MCP click-event insert -> Destination URL
+
+Governance flow:
+Requirements -> Architecture -> Implementation -> Validation + Documentation -> Release readiness</pre>
+      </div>
+    </dialog>
+
+    <dialog id="docs-dialog" class="docs-dialog">
+      <div class="dialog-card">
+        <div class="dialog-title">
+          <div>
+            <p class="eyebrow">Assignment Documents</p>
+            <h2>Review Package</h2>
+          </div>
+          <button id="close-docs" type="button" class="secondary">Close</button>
+        </div>
+
+        <div class="doc-button-grid" aria-label="Assignment document sections">
+          <button type="button" data-doc-panel="use-cases-doc">
+            <strong>Use Cases</strong>
+            <span>Greenfield, brownfield, and ambiguous scenarios.</span>
+          </button>
+          <button type="button" data-doc-panel="testing-doc">
+            <strong>Testing</strong>
+            <span>Automated checks, manual smoke test, validation matrix, and risks.</span>
+          </button>
+          <button type="button" data-doc-panel="api-doc">
+            <strong>API Docs</strong>
+            <span>Endpoint request and response contracts.</span>
+          </button>
+          <button type="button" data-doc-panel="summary-doc">
+            <strong>Final Summary</strong>
+            <span>Plan, artifacts, assumptions, limitations, and resubmission readiness.</span>
+          </button>
+        </div>
+
+        <div class="doc-viewer">
+          <section id="use-cases-doc" class="doc-panel">
+            <h3>Use Cases</h3>
+            <div class="doc-table">
+              <div><strong>Greenfield</strong><span>Build URL creation, redirect, analytics, SQLite history, current trace, stored creation logs, and click history from scratch.</span></div>
+              <div><strong>Brownfield Codebase Reasoning</strong><span>Enhance and fix the existing prototype by first identifying impacted UI, server API, agent parser, orchestration, MCP tool, SQLite data-flow, docs, and test surfaces.</span></div>
+              <div><strong>Ambiguous Requirement Normalization</strong><span>Interpret unclear prompts, identify missing inputs or risk, normalize intent into a clear action, and safe-stop destructive requests until explicit human approval.</span></div>
+            </div>
+          </section>
+
+          <section id="testing-doc" class="doc-panel hidden">
+            <h3>Testing</h3>
+            <p>The test suite uses Python standard library `unittest` and an isolated temporary SQLite database.</p>
+            <div class="doc-table">
+              <div><strong>Automated</strong><span>Create URL, lookup, plural click simulation, redirect client info, clear-history safe-stop, orchestration overview, and docs route coverage.</span></div>
+              <div><strong>Manual</strong><span>Run prompt examples, inspect History and System Log popups, verify Docs and Architecture dialogs, test redirect click recording.</span></div>
+              <div><strong>Validation</strong><span>Python compile check, `python3 -m unittest discover -s tests`, `node --check public/app.js`, and `git diff --check`.</span></div>
+            </div>
+            <pre class="doc-code">python3 -m unittest discover -s tests
+node --check public/app.js</pre>
+          </section>
+
+          <section id="api-doc" class="doc-panel hidden">
+            <h3>API Docs</h3>
+            <div class="doc-table">
+              <div><strong>POST /api/agent</strong><span>Runs a prompt and returns output, trace, history, copy_url, and orchestration metadata.</span></div>
+              <div><strong>GET /api/history</strong><span>Returns URL rows with source prompt, creation log, click count, and recent click events.</span></div>
+              <div><strong>GET /api/orchestration</strong><span>Returns SDLC graph, gates, guardrails, reliability metrics, and scenario metadata.</span></div>
+              <div><strong>POST /api/history/clear</strong><span>Deletes URL and click history after explicit UI confirmation.</span></div>
+              <div><strong>GET /r/&lt;code&gt;</strong><span>Records a click event and redirects to the destination URL.</span></div>
+            </div>
+          </section>
+
+          <section id="summary-doc" class="doc-panel hidden">
+            <h3>Final Summary</h3>
+            <div class="doc-table">
+              <div><strong>Artifacts</strong><span>Working prototype, architecture and docs dialogs, orchestration endpoint, creation/click logs, tests, and repo documentation.</span></div>
+              <div><strong>Trade-offs</strong><span>Standard-library Python and plain HTML keep local setup simple; SQLite is appropriate for prototype persistence but not distributed production traffic.</span></div>
+              <div><strong>Risks</strong><span>No authentication, no domain reputation checks, no tenant isolation, and no durable operational metrics dashboard yet.</span></div>
+              <div><strong>Readiness</strong><span>Run validation, review diff, commit, push, then tag the resubmission as `assignment-submission-v2`.</span></div>
+            </div>
+          </section>
+        </div>
       </div>
     </dialog>
 

@@ -4,7 +4,6 @@ from typing import Any, Literal, Optional
 
 from models import AgentResponse, TraceStep
 from mcp_tools import (
-    clear_history,
     get_url_analytics,
     list_urls,
     lookup_url,
@@ -13,6 +12,7 @@ from mcp_tools import (
     simulate_redirect,
     sanitize_code,
 )
+from orchestrator import build_prompt_orchestration
 
 
 VALID_EXAMPLES = [
@@ -22,6 +22,9 @@ VALID_EXAMPLES = [
     "Where does openai go?",
     "Simulate 3 clicks for openai",
 ]
+
+CLICK_INTENT_PATTERN = r"\b(clicks?|redirects?|traffic)\b"
+CLICK_COUNT_PATTERN = r"\b(\d{1,2})\s+clicks?\b"
 
 
 def trace(step: Literal["Reason", "Act", "Observe"], title: str, detail: str) -> TraceStep:
@@ -82,37 +85,64 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
     url = extract_url(request)
     code = extract_code(request, history)
 
-    if not request:
+    def response(
+        output: str,
+        trace_steps: list[TraceStep],
+        history_payload: Optional[list[dict[str, Any]]] = None,
+        copy_url: Optional[str] = None,
+        intent: str = "unsupported",
+        tool_name: Optional[str] = None,
+        risk: str = "low",
+        approval_required: bool = False,
+    ) -> AgentResponse:
         return AgentResponse(
+            output=output,
+            trace=trace_steps,
+            history=history if history_payload is None else history_payload,
+            copy_url=copy_url,
+            orchestration=build_prompt_orchestration(
+                request,
+                intent,
+                tool_name,
+                risk,
+                approval_required,
+            ),
+        )
+
+    if not request:
+        return response(
             output="Enter a prompt first. Try: Shorten https://openai.com as openai",
-            trace=[
+            trace_steps=[
                 trace("Reason", "Validate prompt", "The prompt was empty."),
                 trace("Observe", "No tool call", "The agent stopped before running a URL tool."),
             ],
-            history=history,
+            intent="empty_prompt",
         )
 
     if "clear" in lower and "history" in lower:
-        clear_history()
-        return AgentResponse(
-            output="URL creation history cleared.",
-            trace=[
+        return response(
+            output="Clear history is a high-impact action. Use the Clear history button and confirm the approval prompt.",
+            trace_steps=[
                 trace("Reason", "Classify intent", "The prompt asks to clear local URL history."),
-                trace("Act", "clear_history", "clear_history()"),
-                trace("Observe", "History removed", "No URL records remain in SQLite."),
+                trace("Observe", "Approval required", "The agent safe-stopped before deleting SQLite rows."),
             ],
-            history=[],
+            intent="clear_history",
+            tool_name="clear_history",
+            risk="high",
+            approval_required=True,
         )
 
     if url or re.search(r"\b(shorten|create|make|generate)\b", lower):
         if not url:
-            return AgentResponse(
+            return response(
                 output="I found a create intent, but no valid destination URL. Include a URL such as https://openai.com.",
-                trace=[
+                trace_steps=[
                     trace("Reason", "Parse create intent", "The prompt asks to create a short URL."),
                     trace("Observe", "Validation failed", "No valid URL was found in the prompt."),
                 ],
-                history=history,
+                intent="create_url",
+                tool_name="shorten_url",
+                risk="low",
             )
 
         alias = extract_alias(request)
@@ -131,133 +161,157 @@ def run_url_agent(prompt: str, base_url: str) -> AgentResponse:
                 [step.to_dict() for step in steps],
             )
 
-        return AgentResponse(
+        return response(
             output=(
                 f"{status}:\n{record['short_url']}\n\n"
                 f"Destination: {record['long_url']}\n"
                 f"Code: {record['code']}"
             ),
-            trace=steps,
-            history=list_urls(),
+            trace_steps=steps,
+            history_payload=list_urls(),
             copy_url=record["short_url"],
+            intent="create_url",
+            tool_name="shorten_url",
+            risk="low",
         )
 
-    if re.search(r"\b(simulate|record|test)\b", lower) and re.search(r"\b(click|redirect|traffic)\b", lower):
-        count = int(re.search(r"\b(\d{1,2})\s+click", lower).group(1)) if re.search(r"\b(\d{1,2})\s+click", lower) else 1
+    if re.search(r"\b(simulate|record|test)\b", lower) and re.search(CLICK_INTENT_PATTERN, lower):
+        count_match = re.search(CLICK_COUNT_PATTERN, lower)
+        count = int(count_match.group(1)) if count_match else 1
         if not code:
-            return AgentResponse(
+            return response(
                 output="Tell me which code to simulate. Example: Simulate 3 clicks for openai",
-                trace=[
+                trace_steps=[
                     trace("Reason", "Parse redirect test intent", "The prompt asks to simulate click traffic."),
                     trace("Act", "simulate_redirect", f"simulate_redirect(short_code=missing, count={count})"),
                     trace("Observe", "No matching record", "No short code was provided."),
                 ],
-                history=history,
+                intent="simulate_clicks",
+                tool_name="simulate_redirect",
+                risk="low",
             )
 
         record = simulate_redirect(code, count)
         if not record:
-            return AgentResponse(
+            return response(
                 output=f'No URL history record found for code "{code}".',
-                trace=[
+                trace_steps=[
                     trace("Reason", "Parse redirect test intent", "The prompt asks to simulate click traffic."),
                     trace("Act", "simulate_redirect", f"simulate_redirect(short_code={code}, count={count})"),
                     trace("Observe", "No matching record", "The requested code was not found in SQLite."),
                 ],
-                history=history,
+                intent="simulate_clicks",
+                tool_name="simulate_redirect",
+                risk="low",
             )
 
-        return AgentResponse(
+        return response(
             output=f"Recorded {count} simulated click{'s' if count != 1 else ''} for {record['code']}.\nNew click total: {record['clicks']}",
-            trace=[
+            trace_steps=[
                 trace("Reason", "Parse redirect test intent", f"The prompt asks to simulate {count} click event{'s' if count != 1 else ''}."),
                 trace("Act", "simulate_redirect", f"simulate_redirect(short_code={record['code']}, count={count})"),
                 trace("Observe", "Update analytics", f"{record['code']} now has {record['clicks']} clicks."),
             ],
-            history=list_urls(),
+            history_payload=list_urls(),
+            intent="simulate_clicks",
+            tool_name="simulate_redirect",
+            risk="low",
         )
 
     if re.search(r"\b(analytics|stats|metric|click|traffic)\b", lower):
         if not code:
-            return AgentResponse(
+            return response(
                 output="Tell me which code to inspect. Example: Check analytics for openai",
-                trace=[
+                trace_steps=[
                     trace("Reason", "Parse analytics intent", "The prompt asks for URL analytics."),
                     trace("Act", "get_url_analytics", "get_url_analytics(short_code=missing)"),
                     trace("Observe", "No code supplied", "The agent needs a short code to query analytics."),
                 ],
-                history=history,
+                intent="analytics",
+                tool_name="get_url_analytics",
+                risk="low",
             )
 
         record = get_url_analytics(code)
         if not record:
-            return AgentResponse(
+            return response(
                 output=f'No URL history record found for code "{code}".',
-                trace=[
+                trace_steps=[
                     trace("Reason", "Parse analytics intent", f"The prompt asks for metrics for {code}."),
                     trace("Act", "get_url_analytics", f"get_url_analytics(short_code={code})"),
                     trace("Observe", "No matching record", "The requested code was not found in SQLite."),
                 ],
-                history=history,
+                intent="analytics",
+                tool_name="get_url_analytics",
+                risk="low",
             )
 
-        return AgentResponse(
+        return response(
             output=(
                 f"Analytics for {record['code']}:\n"
                 f"Clicks: {record['clicks']}\n"
                 f"Destination: {record['long_url']}\n"
                 f"Created: {format_created_at(record['created_at'])}"
             ),
-            trace=[
+            trace_steps=[
                 trace("Reason", "Parse analytics intent", f"The prompt asks for metrics for {record['code']}."),
                 trace("Act", "get_url_analytics", f"get_url_analytics(short_code={record['code']})"),
                 trace("Observe", "Return metrics", f"{record['clicks']} clicks recorded."),
             ],
-            history=history,
+            intent="analytics",
+            tool_name="get_url_analytics",
+            risk="low",
         )
 
     if re.search(r"\b(where|resolve|lookup|expand|destination)\b", lower):
         if not code:
-            return AgentResponse(
+            return response(
                 output="Tell me which code to resolve. Example: Where does openai go?",
-                trace=[
+                trace_steps=[
                     trace("Reason", "Parse lookup intent", "The prompt asks to resolve a short URL code."),
                     trace("Act", "lookup_url", "lookup_url(short_code=missing)"),
                     trace("Observe", "No code supplied", "The agent needs a short code to resolve."),
                 ],
-                history=history,
+                intent="lookup",
+                tool_name="lookup_url",
+                risk="low",
             )
 
         record = lookup_url(code)
         if not record:
-            return AgentResponse(
+            return response(
                 output=f'No destination found for code "{code}".',
-                trace=[
+                trace_steps=[
                     trace("Reason", "Parse lookup intent", f"The prompt asks where {code} goes."),
                     trace("Act", "lookup_url", f"lookup_url(short_code={code})"),
                     trace("Observe", "No matching record", "The requested code was not found in SQLite."),
                 ],
-                history=history,
+                intent="lookup",
+                tool_name="lookup_url",
+                risk="low",
             )
 
-        return AgentResponse(
+        return response(
             output=f"{record['code']} resolves to:\n{record['long_url']}",
-            trace=[
+            trace_steps=[
                 trace("Reason", "Parse lookup intent", f"The prompt asks where {record['code']} goes."),
                 trace("Act", "lookup_url", f"lookup_url(short_code={record['code']})"),
                 trace("Observe", "Return destination", record["long_url"]),
             ],
-            history=history,
+            intent="lookup",
+            tool_name="lookup_url",
+            risk="low",
         )
 
-    return AgentResponse(
+    return response(
         output=(
             "I could not map that prompt to a URL tool. Try:\n"
             + "\n".join(f"- {example}" for example in VALID_EXAMPLES)
         ),
-        trace=[
+        trace_steps=[
             trace("Reason", "Classify intent", "The prompt did not match a supported URL-shortener action."),
             trace("Observe", "Return guidance", "Displayed valid examples instead of running a tool."),
         ],
-        history=history,
+        intent="unsupported",
+        risk="low",
     )
